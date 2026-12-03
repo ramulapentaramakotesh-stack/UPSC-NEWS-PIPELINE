@@ -32,41 +32,34 @@ RSS_FEEDS = [
     {
         "source_name": "The Indian Express",
         "section": "Explained",
-        "url": "https://indianexpress.com/section/explained/feed/",
-        "priority": 4,
-    },
-    {
-        "source_name": "The Indian Express",
-        "section": "Explained Economics",
-        "url": "https://indianexpress.com/section/explained/explained-economics/feed/",
+        "url": "https://news.google.com/rss/search?q=site:indianexpress.com/article/explained+when:2d&hl=en-IN&gl=IN&ceid=IN:en",
         "priority": 4,
     },
     {
         "source_name": "The Indian Express",
         "section": "Editorial",
-        "url": "https://indianexpress.com/section/opinion/editorials/feed/",
+        "url": "https://news.google.com/rss/search?q=site:indianexpress.com/article/opinion/editorials+when:2d&hl=en-IN&gl=IN&ceid=IN:en",
         "priority": 3,
     },
     {
         "source_name": "PIB",
         "section": "Official Release",
-        "url": "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=1",
+        "url": "https://news.google.com/rss/search?q=site:pib.gov.in+when:2d&hl=en-IN&gl=IN&ceid=IN:en",
         "priority": 3,
     },
     {
         "source_name": "The Indian Express",
         "section": "Economy",
-        "url": "https://indianexpress.com/section/business/economy/feed/",
+        "url": "https://news.google.com/rss/search?q=site:indianexpress.com/article/business/economy+when:2d&hl=en-IN&gl=IN&ceid=IN:en",
         "priority": 2,
     },
     {
-        "source_name": "The Indian Express",
-        "section": "India",
-        "url": "https://indianexpress.com/section/india/feed/",
-        "priority": 1,
+        "source_name": "The Hindu",
+        "section": "National",
+        "url": "https://www.thehindu.com/news/national/feeder/default.rss",
+        "priority": 2,
     },
 ]
-
 # Deterministic Stage 2 regex blocklist (zero LLM cost)
 NOISE_PATTERNS = [
     r"\b(ipl|bcci|wicket|innings|cricket|football|tennis|badminton|box office|bollywood|tollywood|trailer)\b",
