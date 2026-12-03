@@ -7,6 +7,7 @@ from pipeline.stage2_filter import filter_and_deduplicate
 from pipeline.stage3_triage import triage_candidates
 from pipeline.stage4_cards import build_upsc_cards
 from pipeline.stage5_publish import publish_to_supabase
+from pipeline.stage6_extras import run_stage6_extras
 
 
 def run_pipeline() -> None:
@@ -34,6 +35,7 @@ def run_pipeline() -> None:
         sys.exit(1)
 
     publish_to_supabase(cards, published_date=today_ist)
+    run_stage6_extras(cards, published_date=today_ist)
     print("=== Pipeline Completed Successfully ===")
 
 

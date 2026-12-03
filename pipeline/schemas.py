@@ -48,3 +48,28 @@ class GeneratedCard(BaseModel):
     )
     gs_paper: GSPaper
     micro_topic: str
+
+
+class PrelimsQuestion(BaseModel):
+    question: str = Field(
+        description=(
+            "UPSC Prelims-style MCQ stem using statement-based format where suitable "
+            "(e.g. 'Consider the following statements...'), with all statements included in the question text."
+        )
+    )
+    options: list[str] = Field(
+        min_length=4,
+        max_length=4,
+        description="Exactly 4 concise answer options (e.g., '1 only', '2 and 3 only', etc.)",
+    )
+    correct_index: int = Field(ge=0, le=3, description="0-based index (0-3) of the correct option")
+    explanation: str = Field(description="Crisp 2-sentence explanation of why the answer is correct.")
+    gs_paper: GSPaper
+
+
+class DailyQuizResponse(BaseModel):
+    questions: list[PrelimsQuestion] = Field(
+        min_length=5,
+        max_length=5,
+        description="Exactly 5 UPSC Prelims MCQs grounded in today's news cards.",
+    )
