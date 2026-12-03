@@ -8,13 +8,13 @@ SUPABASE_SECRET_KEY = os.environ["SUPABASE_SECRET_KEY"]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 
 # Fast/cheap model for 40-headline triage; flagship Flash for crisp 2-part synthesis
-GEMINI_TRIAGE_MODEL = os.getenv("GEMINI_TRIAGE_MODEL", "gemini-3.5-flash-lite")
-GEMINI_CARD_MODEL = os.getenv("GEMINI_CARD_MODEL", "gemini-3.8-flash")
+GEMINI_TRIAGE_MODEL = os.getenv("GEMINI_TRIAGE_MODEL") or "gemini-3.5-flash-lite"
+GEMINI_CARD_MODEL = os.getenv("GEMINI_CARD_MODEL") or "gemini-3.5-flash-lite"
 
 TTS_VOICE = os.getenv("TTS_VOICE", "en-IN-NeerjaNeural")
 TTS_RATE = os.getenv("TTS_RATE", "+5%")
 
-LOOKBACK_HOURS = 28
+LOOKBACK_HOURS = 48
 MAX_DAILY_CARDS = 10
 MIN_RELEVANCE_SCORE = 7
 DEDUP_SIMILARITY_THRESHOLD = 0.68
@@ -42,22 +42,22 @@ RSS_FEEDS = [
         "priority": 3,
     },
     {
+        "source_name": "The Indian Express",
+        "section": "Economy",
+        "url": "https://news.google.com/rss/search?q=site:indianexpress.com+economy+when:2d&hl=en-IN&gl=IN&ceid=IN:en",
+        "priority": 2,
+    },
+    {
         "source_name": "PIB",
         "section": "Official Release",
         "url": "https://news.google.com/rss/search?q=site:pib.gov.in+when:2d&hl=en-IN&gl=IN&ceid=IN:en",
         "priority": 3,
     },
     {
-        "source_name": "The Indian Express",
-        "section": "Economy",
-        "url": "https://news.google.com/rss/search?q=site:indianexpress.com/article/business/economy+when:2d&hl=en-IN&gl=IN&ceid=IN:en",
-        "priority": 2,
-    },
-    {
         "source_name": "The Hindu",
         "section": "National",
         "url": "https://www.thehindu.com/news/national/feeder/default.rss",
-        "priority": 2,
+        "priority": 3,
     },
 ]
 # Deterministic Stage 2 regex blocklist (zero LLM cost)

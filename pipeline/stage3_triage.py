@@ -1,4 +1,5 @@
 import json
+import traceback
 from google import genai
 from google.genai import types
 
@@ -46,18 +47,22 @@ def triage_candidates(
         for c in candidates
     ]
 
-    response = client.models.generate_content(
-        model=GEMINI_TRIAGE_MODEL,
-        contents=json.dumps(payload, ensure_ascii=False),
-        config=types.GenerateContentConfig(
-            system_instruction=TRIAGE_SYSTEM_PROMPT,
-            response_mime_type="application/json",
-            response_schema=TriageBatchResponse,
-            temperature=0.1,
-        ),
-    )
-
-    parsed = TriageBatchResponse.model_validate_json(response.text)
+    try:
+        response = client.models.generate_content(
+            model=GEMINI_TRIAGE_MODEL,
+            contents=json.dumps(payload, ensure_ascii=False),
+            config=types.GenerateContentConfig(
+                system_instruction=TRIAGE_SYSTEM_PROMPT,
+                response_mime_type="application/json",
+                response_schema=TriageBatchResponse,
+                temperature=0.1,
+            ),
+        )
+        parsed = TriageBatchResponse.model_validate_json(response.text)
+    except Exception as exc:
+        print(f"[Stage 3] Gemini triage failed (model={GEMINI_TRIAGE_MODEL}): {exc}")
+        traceback.print_exc()
+        raise
     article_by_uid = {c.uid: c for c in candidates}
 
     winners = [

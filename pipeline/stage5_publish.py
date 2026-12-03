@@ -1,6 +1,11 @@
 import asyncio
+import socket
+import sys
+import tempfile
+import traceback
 from pathlib import Path
 
+import aiohttp
 import edge_tts
 from mutagen.mp3 import MP3
 from supabase import create_client
@@ -26,25 +31,35 @@ def _build_audio_script(cards: list[dict], published_date: str) -> str:
 
 
 async def _synthesize_mp3(script: str, output_path: Path) -> int:
-    communicate = edge_tts.Communicate(text=script, voice=TTS_VOICE, rate=TTS_RATE)
-    await communicate.save(str(output_path))
+    async with aiohttp.TCPConnector(family=socket.AF_INET) as connector:
+        communicate = edge_tts.Communicate(
+            text=script,
+            voice=TTS_VOICE,
+            rate=TTS_RATE,
+            connector=connector,
+        )
+        await communicate.save(str(output_path))
     audio_info = MP3(str(output_path))
     return int(round(audio_info.info.length))
 
 
 def publish_to_supabase(cards: list[dict], published_date: str) -> None:
     if not cards:
-        print("[Stage 5] No cards to publish. Exiting cleanly.")
-        return
+        print("[Stage 5] Error: 0 cards to publish. Exiting with failure.")
+        sys.exit(1)
 
     supabase = create_client(SUPABASE_URL, SUPABASE_SECRET_KEY)
 
     # 1. Upsert daily news cards (idempotent on UNIQUE source_url)
-    supabase.table("daily_news").upsert(cards, on_conflict="source_url").execute()
-    print(f"[Stage 5] Upserted {len(cards)} cards into public.daily_news.")
+    upsert_res = supabase.table("daily_news").upsert(cards, on_conflict="source_url").execute()
+    inserted_count = len(upsert_res.data or [])
+    if inserted_count == 0:
+        print("[Stage 5] Error: 0 cards were inserted/upserted into public.daily_news.")
+        sys.exit(1)
+    print(f"[Stage 5] Upserted {inserted_count} cards into public.daily_news.")
 
     # 2. Generate & upload daily commute MP3 (graceful fallback if edge-tts throttles CI IP)
-    mp3_path = Path(f"/tmp/upsc_brief_{published_date}.mp3")
+    mp3_path = Path(tempfile.gettempdir()) / f"upsc_brief_{published_date}.mp3"
     script = _build_audio_script(cards, published_date)
 
     try:
@@ -78,6 +93,7 @@ def publish_to_supabase(cards: list[dict], published_date: str) -> None:
     except Exception as exc:
         # Text cards are already live in Supabase; never fail the entire morning run over TTS
         print(f"[Stage 5] Audio generation/upload warning (text cards still published): {exc}")
+        traceback.print_exc()
     finally:
         if mp3_path.exists():
             mp3_path.unlink()

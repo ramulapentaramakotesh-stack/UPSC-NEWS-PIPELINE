@@ -1,3 +1,4 @@
+import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -14,16 +15,24 @@ def run_pipeline() -> None:
 
     raw_articles = fetch_recent_articles()
     if not raw_articles:
-        print("No recent RSS entries found. Stopping.")
-        return
+        print("Error: 0 articles ingested from RSS feeds. Exiting with failure.")
+        sys.exit(1)
 
     candidates = filter_and_deduplicate(raw_articles)
+    if not candidates:
+        print("Error: 0 candidates survived Stage 2 filtering. Exiting with failure.")
+        sys.exit(1)
+
     winners = triage_candidates(candidates)
     if not winners:
-        print("No articles passed UPSC triage threshold today.")
-        return
+        print("Error: 0 articles survived UPSC triage threshold today. Exiting with failure.")
+        sys.exit(1)
 
     cards = build_upsc_cards(winners, published_date=today_ist)
+    if not cards:
+        print("Error: 0 UPSC cards generated in Stage 4. Exiting with failure.")
+        sys.exit(1)
+
     publish_to_supabase(cards, published_date=today_ist)
     print("=== Pipeline Completed Successfully ===")
 

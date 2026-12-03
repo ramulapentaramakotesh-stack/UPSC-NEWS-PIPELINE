@@ -1,7 +1,10 @@
+import time
+import traceback
+
 import httpx
 import trafilatura
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from pipeline.config import GEMINI_API_KEY, GEMINI_CARD_MODEL, HTTP_HEADERS
 from pipeline.schemas import GeneratedCard, RawArticle, TriageDecision
@@ -23,15 +26,16 @@ Never invent statistics or dates absent from the provided source text.
 
 def _extract_article_body(article: RawArticle) -> str:
     extracted = ""
-    try:
-        with httpx.Client(headers=HTTP_HEADERS, timeout=15.0, follow_redirects=True) as client:
-            resp = client.get(article.url)
-            if resp.status_code == 200:
-                extracted = trafilatura.extract(
-                    resp.text, include_comments=False, include_tables=False
-                ) or ""
-    except Exception as exc:
-        print(f"[Stage 4] Body fetch fallback for {article.uid}: {exc}")
+    if "news.google.com" not in article.url:
+        try:
+            with httpx.Client(headers=HTTP_HEADERS, timeout=15.0, follow_redirects=True) as client:
+                resp = client.get(article.url)
+                if resp.status_code == 200:
+                    extracted = trafilatura.extract(
+                        resp.text, include_comments=False, include_tables=False
+                    ) or ""
+        except Exception as exc:
+            print(f"[Stage 4] Body fetch fallback for {article.uid}: {exc}")
 
     # Clean fallback for paywalled IE articles: RSS summary + merged PIB release
     if len(extracted) < 250:
@@ -60,36 +64,62 @@ def build_upsc_cards(
             f"Article Text:\n{body_text}"
         )
 
-        try:
-            response = client.models.generate_content(
-                model=GEMINI_CARD_MODEL,
-                contents=user_prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=CARD_SYSTEM_PROMPT,
-                    response_mime_type="application/json",
-                    response_schema=GeneratedCard,
-                    temperature=0.2,
-                ),
-            )
-            card = GeneratedCard.model_validate_json(response.text)
-            db_rows.append(
-                {
-                    "published_date": published_date,
-                    "headline": card.headline.strip(),
-                    "actual_news": card.actual_news.strip(),
-                    "upsc_explanation": card.upsc_explanation.strip(),
-                    "static_anchor": card.static_anchor.strip(),
-                    "prelims_trigger": card.prelims_trigger.strip(),
-                    "mains_angle": card.mains_angle.strip(),
-                    "gs_paper": card.gs_paper,
-                    "micro_topic": card.micro_topic.strip(),
-                    "source_name": article.source_name,
-                    "source_url": article.url,
-                    "relevance_score": triage.relevance_score,
-                }
-            )
-        except Exception as exc:
-            print(f"[Stage 4] Card generation failed for {article.url}: {exc}")
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            try:
+                response = client.models.generate_content(
+                    model=GEMINI_CARD_MODEL,
+                    contents=user_prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=CARD_SYSTEM_PROMPT,
+                        response_mime_type="application/json",
+                        response_schema=GeneratedCard,
+                        temperature=0.2,
+                    ),
+                )
+                card = GeneratedCard.model_validate_json(response.text)
+                db_rows.append(
+                    {
+                        "published_date": published_date,
+                        "headline": card.headline.strip(),
+                        "actual_news": card.actual_news.strip(),
+                        "upsc_explanation": card.upsc_explanation.strip(),
+                        "static_anchor": card.static_anchor.strip(),
+                        "prelims_trigger": card.prelims_trigger.strip(),
+                        "mains_angle": card.mains_angle.strip(),
+                        "gs_paper": card.gs_paper,
+                        "micro_topic": card.micro_topic.strip(),
+                        "source_name": article.source_name,
+                        "source_url": article.url,
+                        "relevance_score": triage.relevance_score,
+                    }
+                )
+                break
+            except errors.APIError as exc:
+                is_transient = exc.code in (429, 503) or any(
+                    tok in str(exc) for tok in ("429", "503", "RESOURCE_EXHAUSTED", "UNAVAILABLE")
+                )
+                if is_transient and attempt < max_attempts:
+                    print(
+                        f"[Stage 4] Transient API error ({exc.code}) for {article.url} "
+                        f"(attempt {attempt}/{max_attempts}). Pausing 3s before retry..."
+                    )
+                    time.sleep(3)
+                    continue
+                print(f"[Stage 4] Card generation failed for {article.url}: {exc}")
+                traceback.print_exc()
+                break
+            except Exception as exc:
+                if any(tok in str(exc) for tok in ("429", "503", "RESOURCE_EXHAUSTED", "UNAVAILABLE")) and attempt < max_attempts:
+                    print(
+                        f"[Stage 4] Transient error for {article.url} "
+                        f"(attempt {attempt}/{max_attempts}). Pausing 3s before retry..."
+                    )
+                    time.sleep(3)
+                    continue
+                print(f"[Stage 4] Card generation failed for {article.url}: {exc}")
+                traceback.print_exc()
+                break
 
     print(f"[Stage 4] Generated {len(db_rows)} structured 2-part UPSC cards.")
     return db_rows
