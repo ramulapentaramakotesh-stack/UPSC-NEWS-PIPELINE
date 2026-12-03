@@ -1,0 +1,34 @@
+name: UPSC Daily Brief Pipeline
+
+on:
+  schedule:
+    - cron: "15 1 * * *"   # 01:15 UTC = 06:45 AM IST every day
+  workflow_dispatch:       # Enables instant manual runs from GitHub UI
+
+permissions:
+  contents: read
+
+jobs:
+  build-daily-brief:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run 5-Stage UPSC AI News Pipeline
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python main.py
