@@ -36,7 +36,10 @@ def triage_candidates(
     if not candidates:
         return []
 
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    client = genai.Client(
+        api_key=GEMINI_API_KEY,
+        http_options=types.HttpOptions(timeout=60_000),
+    )
     payload = [
         {
             "uid": c.uid,
@@ -48,6 +51,7 @@ def triage_candidates(
     ]
 
     try:
+        print(f"[Stage 3] Sending {len(candidates)} candidates to Gemini ({GEMINI_TRIAGE_MODEL})...")
         response = client.models.generate_content(
             model=GEMINI_TRIAGE_MODEL,
             contents=json.dumps(payload, ensure_ascii=False),

@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from fpdf import FPDF
 from google import genai
 from google.genai import errors, types
-from supabase import Client, create_client
+from supabase import Client, ClientOptions, create_client
 
 from pipeline.config import GEMINI_API_KEY, GEMINI_CARD_MODEL, SUPABASE_SECRET_KEY, SUPABASE_URL
 from pipeline.schemas import DailyQuizResponse, PrelimsQuestion
@@ -192,7 +192,10 @@ def _render_monthly_pdf(articles: list[dict], month_label: str, output_path: Pat
 
 
 def _generate_daily_quiz(cards: list[dict]) -> list[PrelimsQuestion]:
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    client = genai.Client(
+        api_key=GEMINI_API_KEY,
+        http_options=types.HttpOptions(timeout=60_000),
+    )
     compact_cards = [
         {
             "gs_paper": c["gs_paper"],
@@ -209,6 +212,10 @@ def _generate_daily_quiz(cards: list[dict]) -> list[PrelimsQuestion]:
     max_attempts = 3
     for attempt in range(1, max_attempts + 1):
         try:
+            print(
+                f"[Stage 6] Generating 5 daily Prelims MCQs with Gemini "
+                f"({GEMINI_CARD_MODEL}, attempt {attempt}/{max_attempts})..."
+            )
             response = client.models.generate_content(
                 model=GEMINI_CARD_MODEL,
                 contents=prompt,
@@ -220,6 +227,7 @@ def _generate_daily_quiz(cards: list[dict]) -> list[PrelimsQuestion]:
                 ),
             )
             parsed = DailyQuizResponse.model_validate_json(response.text)
+            print(f"[Stage 6] Gemini returned {len(parsed.questions)} Prelims MCQs.")
             return parsed.questions[:5]
         except errors.APIError as exc:
             is_transient = exc.code in (429, 503) or any(
@@ -275,14 +283,19 @@ def publish_daily_quiz(supabase: Client, cards: list[dict], published_date: str)
         for q in questions
     ]
 
-    supabase.table("daily_quizzes").delete().eq("published_date", published_date).execute()
-    insert_res = supabase.table("daily_quizzes").insert(quiz_rows).execute()
-    inserted_count = len(insert_res.data or [])
-    if inserted_count == 0:
-        print("[Stage 6] Error: 0 quiz questions were inserted into public.daily_quizzes.")
-        sys.exit(1)
-
-    print(f"[Stage 6] Replaced daily_quizzes for {published_date} with {inserted_count} Prelims MCQs.")
+    try:
+        print(f"[Stage 6] Saving {len(quiz_rows)} MCQs to public.daily_quizzes for {published_date}...")
+        supabase.table("daily_quizzes").delete().eq("published_date", published_date).execute()
+        insert_res = supabase.table("daily_quizzes").insert(quiz_rows).execute()
+        inserted_count = len(insert_res.data or [])
+        if inserted_count == 0:
+            print("[Stage 6] Error: 0 quiz questions were inserted into public.daily_quizzes.")
+            sys.exit(1)
+        print(f"[Stage 6] Replaced daily_quizzes for {published_date} with {inserted_count} Prelims MCQs.")
+    except Exception as exc:
+        print(f"[Stage 6] Failed to save daily_quizzes for {published_date}: {exc}")
+        traceback.print_exc()
+        raise
 
 
 def compile_previous_month_pdf(supabase: Client, published_date: str | None = None) -> None:
@@ -295,36 +308,49 @@ def compile_previous_month_pdf(supabase: Client, published_date: str | None = No
     month_key = last_of_prev_month.strftime("%Y-%m")
     month_label = last_of_prev_month.strftime("%B %Y")
 
-    existing = (
-        supabase.table("monthly_pdfs")
-        .select("id, month_key")
-        .eq("month_key", month_key)
-        .execute()
-    )
-    if existing.data:
-        print(f"[Stage 6] Monthly PDF for {month_label} ({month_key}) already exists. Skipping.")
-        return
+    try:
+        print(f"[Stage 6] Checking monthly_pdfs for {month_label} ({month_key})...")
+        existing = (
+            supabase.table("monthly_pdfs")
+            .select("id, month_key")
+            .eq("month_key", month_key)
+            .execute()
+        )
+        if existing.data:
+            print(f"[Stage 6] Monthly PDF for {month_label} ({month_key}) already exists. Skipping.")
+            return
 
-    news_res = (
-        supabase.table("daily_news")
-        .select("*")
-        .gte("published_date", first_of_prev_month.isoformat())
-        .lt("published_date", first_of_this_month.isoformat())
-        .order("published_date", desc=False)
-        .order("gs_paper", desc=False)
-        .limit(1000)
-        .execute()
-    )
-    articles = news_res.data or []
-    if not articles:
-        print(f"[Stage 6] No daily_news rows found for {month_label} ({month_key}). Skipping PDF compilation.")
-        return
+        print(f"[Stage 6] Querying daily_news rows for {month_label} ({month_key})...")
+        news_res = (
+            supabase.table("daily_news")
+            .select("*")
+            .gte("published_date", first_of_prev_month.isoformat())
+            .lt("published_date", first_of_this_month.isoformat())
+            .order("published_date", desc=False)
+            .order("gs_paper", desc=False)
+            .limit(1000)
+            .execute()
+        )
+        articles = news_res.data or []
+        print(f"[Stage 6] Found {len(articles)} daily_news rows for {month_label} ({month_key}).")
+        if not articles:
+            print(
+                f"[Stage 6] No daily_news rows found for {month_label} ({month_key}). "
+                "Skipping PDF compilation."
+            )
+            return
+    except Exception as exc:
+        print(f"[Stage 6] Monthly PDF query failed for {month_key}: {exc}")
+        traceback.print_exc()
+        raise
 
     pdf_path = Path(tempfile.gettempdir()) / f"upsc_archive_{month_key}.pdf"
     try:
+        print(f"[Stage 6] Rendering {month_label} PDF ({len(articles)} cards)...")
         _render_monthly_pdf(articles, month_label, pdf_path)
         storage_path = f"archives/{month_key}.pdf"
 
+        print(f"[Stage 6] Uploading {month_key}.pdf to monthly-pdfs bucket...")
         with open(pdf_path, "rb") as f:
             supabase.storage.from_("monthly-pdfs").upload(
                 path=storage_path,
@@ -338,6 +364,7 @@ def compile_previous_month_pdf(supabase: Client, published_date: str | None = No
 
         public_url = supabase.storage.from_("monthly-pdfs").get_public_url(storage_path)
 
+        print(f"[Stage 6] Upserting {month_key} metadata into public.monthly_pdfs...")
         supabase.table("monthly_pdfs").upsert(
             {
                 "month_key": month_key,
@@ -349,18 +376,32 @@ def compile_previous_month_pdf(supabase: Client, published_date: str | None = No
         ).execute()
 
         print(f"[Stage 6] Compiled & uploaded {month_label} PDF ({len(articles)} cards) -> {public_url}")
+    except Exception as exc:
+        print(f"[Stage 6] Monthly PDF compile/upload failed for {month_key}: {exc}")
+        traceback.print_exc()
+        raise
     finally:
         if pdf_path.exists():
             pdf_path.unlink()
 
 
 def prune_old_news(supabase: Client, days_to_keep: int = 30) -> None:
-    res = supabase.rpc("prune_old_unsaved_news", {"days_to_keep": days_to_keep}).execute()
-    print(f"[Stage 6] Pruned expired unsaved news rows (days_to_keep={days_to_keep}): {res.data}")
+    try:
+        print(f"[Stage 6] Running prune_old_unsaved_news RPC (days_to_keep={days_to_keep})...")
+        res = supabase.rpc("prune_old_unsaved_news", {"days_to_keep": days_to_keep}).execute()
+        print(f"[Stage 6] Pruned expired unsaved news rows (days_to_keep={days_to_keep}): {res.data}")
+    except Exception as exc:
+        print(f"[Stage 6] prune_old_unsaved_news RPC failed: {exc}")
+        traceback.print_exc()
+        raise
 
 
 def run_stage6_extras(cards: list[dict], published_date: str) -> None:
-    supabase = create_client(SUPABASE_URL, SUPABASE_SECRET_KEY)
+    supabase = create_client(
+        SUPABASE_URL,
+        SUPABASE_SECRET_KEY,
+        options=ClientOptions(postgrest_client_timeout=30, storage_client_timeout=45),
+    )
     publish_daily_quiz(supabase, cards, published_date)
     compile_previous_month_pdf(supabase, published_date)
     prune_old_news(supabase, days_to_keep=30)

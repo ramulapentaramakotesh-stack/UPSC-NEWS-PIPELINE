@@ -8,7 +8,7 @@ from pathlib import Path
 import aiohttp
 import edge_tts
 from mutagen.mp3 import MP3
-from supabase import create_client
+from supabase import ClientOptions, create_client
 
 from pipeline.config import SUPABASE_SECRET_KEY, SUPABASE_URL, TTS_RATE, TTS_VOICE
 
@@ -37,6 +37,8 @@ async def _synthesize_mp3(script: str, output_path: Path) -> int:
             voice=TTS_VOICE,
             rate=TTS_RATE,
             connector=connector,
+            connect_timeout=10,
+            receive_timeout=30,
         )
         await communicate.save(str(output_path))
     audio_info = MP3(str(output_path))
@@ -48,9 +50,14 @@ def publish_to_supabase(cards: list[dict], published_date: str) -> None:
         print("[Stage 5] Error: 0 cards to publish. Exiting with failure.")
         sys.exit(1)
 
-    supabase = create_client(SUPABASE_URL, SUPABASE_SECRET_KEY)
+    supabase = create_client(
+        SUPABASE_URL,
+        SUPABASE_SECRET_KEY,
+        options=ClientOptions(postgrest_client_timeout=30, storage_client_timeout=45),
+    )
 
     # 1. Upsert daily news cards (idempotent on UNIQUE source_url)
+    print(f"[Stage 5] Upserting {len(cards)} cards into public.daily_news...")
     upsert_res = supabase.table("daily_news").upsert(cards, on_conflict="source_url").execute()
     inserted_count = len(upsert_res.data or [])
     if inserted_count == 0:
@@ -63,7 +70,11 @@ def publish_to_supabase(cards: list[dict], published_date: str) -> None:
     script = _build_audio_script(cards, published_date)
 
     try:
-        duration_secs = asyncio.run(_synthesize_mp3(script, mp3_path))
+        print(f"[Stage 5] Synthesizing daily MP3 with edge-tts (45s timeout)...")
+        duration_secs = asyncio.run(
+            asyncio.wait_for(_synthesize_mp3(script, mp3_path), timeout=45)
+        )
+        print(f"[Stage 5] Synthesized {duration_secs}s MP3; uploading to daily-audio...")
         storage_path = f"briefs/{published_date}.mp3"
 
         with open(mp3_path, "rb") as f:
@@ -90,6 +101,8 @@ def publish_to_supabase(cards: list[dict], published_date: str) -> None:
         ).execute()
 
         print(f"[Stage 5] Uploaded {duration_secs}s MP3 -> {public_url}")
+    except TimeoutError:
+        print("[Stage 5] Audio synthesis timed out after 45s (text cards still published); continuing.")
     except Exception as exc:
         # Text cards are already live in Supabase; never fail the entire morning run over TTS
         print(f"[Stage 5] Audio generation/upload warning (text cards still published): {exc}")

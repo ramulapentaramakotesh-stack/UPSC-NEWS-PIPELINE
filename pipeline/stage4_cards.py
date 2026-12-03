@@ -51,10 +51,14 @@ def build_upsc_cards(
     winners: list[tuple[RawArticle, TriageDecision]],
     published_date: str,
 ) -> list[dict]:
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    client = genai.Client(
+        api_key=GEMINI_API_KEY,
+        http_options=types.HttpOptions(timeout=60_000),
+    )
     db_rows: list[dict] = []
 
-    for article, triage in winners:
+    for idx, (article, triage) in enumerate(winners, start=1):
+        print(f"[Stage 4] Generating card {idx}/{len(winners)}: {article.title[:70]}...")
         body_text = _extract_article_body(article)
         user_prompt = (
             f"Source: {article.source_name}\n"
